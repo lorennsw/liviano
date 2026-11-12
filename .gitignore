@@ -2,4 +2,6 @@
 liviano/launch.json
 liviano/_metadata/
 navegador.txt
+app/.deps/
+app/dist/
 .claude/
