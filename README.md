@@ -12,6 +12,8 @@ Un navegador liviano para PCs de gama baja, con bloqueo de anuncios, suspensión
 | Actualizaciones de seguridad | Llegan solas con Windows Update. | Las de Thorium. |
 | Para quién | Cualquiera con Windows 10 u 11 de 64 bits. | Quien prefiera Thorium o sus extensiones. |
 
+¿Usás Linux? Mirá [Liviano para Linux](#liviano-para-linux).
+
 ## App Liviano
 
 ### Instalación
@@ -101,10 +103,45 @@ En los tres modos se apagan además los reportes de fallos, la telemetría, las 
 - Con la extensión, la barra de arriba es la de Thorium: el botón de inicio, el del matraz y el menú de extensiones siguen ahí.
 - Está probado en una sola PC (Windows 10, Intel i3 de dos núcleos, 4 GB de RAM), con WebView2 157, Thorium 156 y Edge 157. No hay mediciones de cuánta memoria ahorra cada opción.
 
+## Liviano para Linux
+
+Un navegador propio, como la app de Windows, sobre **WebKitGTK** (el motor de GNOME Web). Está escrito en Python ([linux/liviano.py](linux/liviano.py)) y usa la misma página de inicio y la misma lista de bloqueo que las otras versiones.
+
+### Instalación
+
+1. Bajá el proyecto: botón verde **Code → Download ZIP**, y descomprimilo.
+2. En una terminal, dentro de la carpeta del proyecto:
+   ```
+   bash linux/instalar.sh
+   ```
+   Instala Liviano en tu usuario, sin `sudo`: queda en el menú de aplicaciones y como comando `liviano`.
+   Si faltan bibliotecas (PyGObject, GTK 3, WebKit2GTK 4.1 o 4.0), muestra el comando para tu distribución (Debian, Ubuntu, Mint, Fedora, Arch, openSUSE) y pregunta antes de ejecutarlo.
+3. Para usarlo como navegador principal: menú ☰ → **Usar como navegador predeterminado**. En Linux esto se hace desde el propio Liviano, sin pasar por la configuración del sistema.
+
+También se puede abrir sin instalar: `python3 linux/liviano.py`.
+
+### Qué trae
+
+- Pestañas, barra con dirección, botón de modo y menú, con el aspecto de tu escritorio (GTK).
+- Los tres modos, "Solo texto", pausar Liviano en un sitio y suspender pestañas. Los cambios rigen al instante, sin reiniciar.
+- Página de inicio con buscador, accesos rápidos y tema.
+- Tema automático, claro u oscuro. En automático sigue al de GNOME.
+- Una sola ventana: los enlaces que abrís desde otras apps entran como pestaña nueva.
+- Las pestañas suspendidas se liberan de la memoria y, al volver, se recargan con su historial de atrás y adelante.
+- Descargas en tu carpeta de Descargas, con aviso al terminar.
+- Los mismos atajos que la app de Windows, más Ctrl+Q para salir y Ctrl+más / Ctrl+menos para el zoom.
+
+### Diferencias con la app de Windows
+
+- El botón de modo no muestra cuántos anuncios bloqueó: WebKit no avisa cada bloqueo.
+- En Pro no hay precarga de enlaces, y en Eco y Extremo no hay recortes del motor por procesos: WebKitGTK no ofrece esas opciones.
+- Se escribió y revisó en Windows, sin abrirlo en Linux: puede necesitar ajustes la primera vez. Si algo falla, abrilo desde la terminal con `liviano` para ver el error.
+
 ## Desinstalar
 
 - **App:** borrá la carpeta, y si querés también `%LOCALAPPDATA%\Liviano` (configuración, historial y datos de sesión).
 - **Extensión + Thorium:** borrá el acceso del Escritorio y la carpeta. Thorium queda instalado como cualquier programa y se quita desde Configuración → Aplicaciones.
+- **Linux:** `bash linux/desinstalar.sh`. Pregunta antes de borrar tus datos.
 
 ## Licencia
 
