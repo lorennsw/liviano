@@ -542,7 +542,10 @@ namespace Liviano
             var tab = new BrowserTab { StartUrl = url ?? NewTabUrl };
             if (IsNewTab(tab.StartUrl)) tab.Icon = Logo;
             else tab.Title = HostOf(tab.StartUrl);
-            var v = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = Ui.Page };
+            // Fondo blanco: es el lienzo que esperan las páginas que no definen
+            // su propio fondo. Con un fondo oscuro, el texto negro por defecto
+            // quedaba ilegible (la nueva pestaña pinta su propio fondo).
+            var v = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = Color.White };
             // Con el foco en la página, el control recibe los atajos y no se los
             // pasa a la ventana: se atienden acá.
             v.KeyDown += (s, e) => { if (HandleShortcut(e.KeyData)) { e.Handled = true; e.SuppressKeyPress = true; } };
