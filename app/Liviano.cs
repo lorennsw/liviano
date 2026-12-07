@@ -572,6 +572,32 @@ namespace Liviano
         [StructLayout(LayoutKind.Sequential)]
         struct MARGINS { public int Left, Right, Top, Bottom; }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct APPBARDATA { public int Size; public IntPtr Wnd; public uint CallbackMessage, Edge; public RECT Rect; public IntPtr Param; }
+
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA data);
+
+        // Borde del monitor con una barra de tareas que se oculta sola
+        // (0 izquierda, 1 arriba, 2 derecha, 3 abajo), o -1 si no hay.
+        static int AutoHideEdge(RECT monitor)
+        {
+            const uint ABM_GETSTATE = 4, ABM_GETAUTOHIDEBAREX = 11, ABS_AUTOHIDE = 1;
+            var d = new APPBARDATA { Size = Marshal.SizeOf(typeof(APPBARDATA)) };
+            if (((uint)SHAppBarMessage(ABM_GETSTATE, ref d).ToInt64() & ABS_AUTOHIDE) == 0) return -1;
+            for (uint edge = 0; edge < 4; edge++)
+            {
+                var q = new APPBARDATA { Size = Marshal.SizeOf(typeof(APPBARDATA)), Edge = edge, Rect = monitor };
+                if (SHAppBarMessage(ABM_GETAUTOHIDEBAREX, ref q) != IntPtr.Zero) return (int)edge;
+            }
+            return -1;
+        }
+
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
         [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS m);
 
@@ -592,14 +618,30 @@ namespace Liviano
             const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCACTIVATE = 0x86;
             if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
-                if (WindowState == FormWindowState.Maximized && !fullscreen)
+                if (IsZoomed(Handle) && !fullscreen)
                 {
                     // Maximizada, Windows agranda la ventana más allá del monitor:
-                    // se recorta para que nada quede afuera.
+                    // se ajusta al área de trabajo del monitor donde está.
                     var p = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
-                    int fx = GetSystemMetrics(32) + GetSystemMetrics(92);
-                    int fy = GetSystemMetrics(33) + GetSystemMetrics(92);
-                    p.r0.Left += fx; p.r0.Top += fy; p.r0.Right -= fx; p.r0.Bottom -= fy;
+                    var mi = new MONITORINFO { Size = Marshal.SizeOf(typeof(MONITORINFO)) };
+                    if (GetMonitorInfo(MonitorFromWindow(Handle, 2), ref mi))
+                    {
+                        p.r0 = mi.Work;
+                        // Con la barra de tareas oculta, una ventana que tapa todo el
+                        // monitor parece de pantalla completa y Windows no deja que la
+                        // barra asome. Se dejan 2 píxeles libres en su borde.
+                        int edge = AutoHideEdge(mi.Monitor);
+                        if (edge == 0) p.r0.Left += 2;
+                        else if (edge == 1) p.r0.Top += 2;
+                        else if (edge == 2) p.r0.Right -= 2;
+                        else if (edge == 3) p.r0.Bottom -= 2;
+                    }
+                    else
+                    {
+                        int fx = GetSystemMetrics(32) + GetSystemMetrics(92);
+                        int fy = GetSystemMetrics(33) + GetSystemMetrics(92);
+                        p.r0.Left += fx; p.r0.Top += fy; p.r0.Right -= fx; p.r0.Bottom -= fy;
+                    }
                     Marshal.StructureToPtr(p, m.LParam, false);
                 }
                 m.Result = IntPtr.Zero;
