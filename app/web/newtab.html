@@ -33,7 +33,30 @@
           autofocus
         />
       </form>
+
+      <section class="shortcuts" aria-label="Accesos rápidos">
+        <ul id="tiles"></ul>
+      </section>
     </main>
+
+    <dialog id="shortcutDlg">
+      <form id="shortcutForm" method="dialog">
+        <h2 id="shortcutTitle">Agregar acceso</h2>
+        <label>
+          Nombre
+          <input id="scName" type="text" maxlength="40" autocomplete="off" spellcheck="false" placeholder="YouTube" />
+        </label>
+        <label>
+          Dirección
+          <input id="scUrl" type="text" autocomplete="off" spellcheck="false" placeholder="youtube.com" required />
+        </label>
+        <p id="scError" class="error" hidden>Esa dirección no es válida.</p>
+        <div class="dlg-actions">
+          <button type="button" id="scCancel" class="chip">Cancelar</button>
+          <button type="submit" class="chip primary">Guardar</button>
+        </div>
+      </form>
+    </dialog>
 
     <footer>
       <div class="dock">
@@ -55,6 +78,13 @@
             <path d="M5 6h14M12 6v13M9 19h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
           </svg>
           <span>Solo texto</span>
+        </button>
+        <button type="button" id="theme" class="chip" title="Cambia entre tema automático, claro y oscuro">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2" />
+            <path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor" />
+          </svg>
+          <span id="themeLabel">Tema: auto</span>
         </button>
       </div>
       <p class="note"><span id="note"></span> <button type="button" id="restart" class="link" hidden>Reiniciar ahora</button></p>
