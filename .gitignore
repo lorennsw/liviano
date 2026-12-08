@@ -5,3 +5,4 @@ navegador.txt
 app/.deps/
 app/dist/
 .claude/
+__pycache__/
