@@ -2,3 +2,7 @@
 *.cmd -text
 *.ico binary
 *.png binary
+
+# Los scripts de Linux necesitan saltos de linea de Linux.
+*.sh text eol=lf
+*.py text eol=lf

@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -29,10 +30,153 @@ namespace Liviano
         [STAThread]
         static void Main(string[] args)
         {
+            args = args ?? new string[0];
+            foreach (var a in args)
+                if (a.StartsWith("--perfil=")) Settings.Override = a.Substring(9);
+            // Si Liviano ya está abierto, los enlaces se abren ahí como pestañas
+            // nuevas en vez de abrir otra ventana. Al reiniciar no: la ventana
+            // vieja se está cerrando.
+            if (!args.Contains("--reinicio") && Instance.SendToRunning(args.Where(a => !a.StartsWith("--")).ToArray())) return;
             try { SetProcessDPIAware(); } catch (Exception) { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm(args));
+        }
+    }
+
+    // --- Una sola ventana -------------------------------------------------------
+    // La primera ventana escucha en un canal con nombre (uno por carpeta de
+    // datos). Las siguientes le pasan sus direcciones y se cierran.
+    static class Instance
+    {
+        static string PipeName
+        {
+            get
+            {
+                string dir;
+                try { dir = Path.GetFullPath(Settings.Dir); } catch (Exception) { dir = Settings.Dir; }
+                dir = dir.TrimEnd('\\').ToLowerInvariant();
+                using (var sha = System.Security.Cryptography.SHA1.Create())
+                {
+                    var h = sha.ComputeHash(Encoding.UTF8.GetBytes(dir));
+                    return "Liviano-" + BitConverter.ToString(h, 0, 8).Replace("-", "");
+                }
+            }
+        }
+
+        public static bool SendToRunning(string[] urls)
+        {
+            try
+            {
+                using (var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.Out))
+                {
+                    pipe.Connect(400);
+                    var data = Encoding.UTF8.GetBytes(string.Join("\n", urls));
+                    pipe.Write(data, 0, data.Length);
+                    pipe.Flush();
+                    return true;
+                }
+            }
+            catch (Exception) { return false; }
+        }
+
+        public static void Listen(Action<string[]> onUrls)
+        {
+            var t = new System.Threading.Thread(() =>
+            {
+                while (true)
+                {
+                    try
+                    {
+                        using (var pipe = new NamedPipeServerStream(PipeName, PipeDirection.In, 1))
+                        {
+                            pipe.WaitForConnection();
+                            using (var r = new StreamReader(pipe, Encoding.UTF8))
+                            {
+                                var urls = r.ReadToEnd().Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                                onUrls(urls);
+                            }
+                        }
+                    }
+                    catch (Exception) { System.Threading.Thread.Sleep(500); }
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+    }
+
+    // --- Navegador predeterminado ---------------------------------------------------
+    // Registra Liviano (solo para este usuario, sin pedir permisos) para que
+    // aparezca en la lista de navegadores de Windows. Windows no deja que un
+    // programa se ponga solo como predeterminado: eso lo elige la persona en
+    // Configuración.
+    static class DefaultBrowser
+    {
+        const string Prog = "LivianoHTML";
+        const string Client = @"Software\Clients\StartMenuInternet\Liviano";
+
+        [DllImport("shell32.dll")]
+        static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+        public static void Register()
+        {
+            try
+            {
+                string exe = Application.ExecutablePath;
+                string icon = "\"" + exe + "\",0";
+                string open = "\"" + exe + "\" \"%1\"";
+                var cu = Microsoft.Win32.Registry.CurrentUser;
+
+                using (var k = cu.CreateSubKey(@"Software\Classes\" + Prog))
+                {
+                    k.SetValue("", "Página web de Liviano");
+                    k.SetValue("URL Protocol", "");
+                    using (var a = k.CreateSubKey("Application"))
+                    {
+                        a.SetValue("ApplicationName", "Liviano");
+                        a.SetValue("ApplicationIcon", icon);
+                        a.SetValue("ApplicationDescription", "Navegador liviano para PCs de gama baja");
+                    }
+                    using (var d = k.CreateSubKey("DefaultIcon")) d.SetValue("", icon);
+                    using (var c = k.CreateSubKey(@"shell\open\command")) c.SetValue("", open);
+                }
+
+                using (var k = cu.CreateSubKey(Client))
+                {
+                    k.SetValue("", "Liviano");
+                    using (var d = k.CreateSubKey("DefaultIcon")) d.SetValue("", icon);
+                    using (var c = k.CreateSubKey(@"shell\open\command")) c.SetValue("", "\"" + exe + "\"");
+                    using (var cap = k.CreateSubKey("Capabilities"))
+                    {
+                        cap.SetValue("ApplicationName", "Liviano");
+                        cap.SetValue("ApplicationIcon", icon);
+                        cap.SetValue("ApplicationDescription", "Navegador liviano para PCs de gama baja");
+                        using (var u = cap.CreateSubKey("URLAssociations"))
+                            foreach (var s in new[] { "http", "https" }) u.SetValue(s, Prog);
+                        using (var f = cap.CreateSubKey("FileAssociations"))
+                            foreach (var s in new[] { ".htm", ".html", ".xhtml", ".shtml" }) f.SetValue(s, Prog);
+                        using (var sm = cap.CreateSubKey("StartMenu")) sm.SetValue("StartMenuInternet", "Liviano");
+                    }
+                }
+
+                using (var r = cu.CreateSubKey(@"Software\RegisteredApplications"))
+                    r.SetValue("Liviano", Client + @"\Capabilities");
+
+                // Avisa a Windows que cambiaron las asociaciones.
+                SHChangeNotify(0x08000000, 0, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch (Exception) { }
+        }
+
+        public static void OpenSettings()
+        {
+            Register();
+            try { Process.Start("ms-settings:defaultapps?registeredAppUser=Liviano"); }
+            catch (Exception)
+            {
+                try { Process.Start("ms-settings:defaultapps"); } catch (Exception) { }
+            }
         }
     }
 
@@ -42,17 +186,48 @@ namespace Liviano
         public static float S = 1f;
         public static int P(float v) { return (int)Math.Round(v * S); }
 
-        public static readonly Color Frame = Color.FromArgb(17, 19, 23);
-        public static readonly Color Bar = Color.FromArgb(30, 33, 39);
-        public static readonly Color Field = Color.FromArgb(18, 20, 24);
-        public static readonly Color Hover = Color.FromArgb(48, 52, 61);
-        public static readonly Color HoverSoft = Color.FromArgb(25, 28, 33);
-        public static readonly Color Line = Color.FromArgb(44, 48, 56);
-        public static readonly Color Text = Color.FromArgb(238, 240, 243);
-        public static readonly Color TextDim = Color.FromArgb(196, 201, 208);
-        public static readonly Color Muted = Color.FromArgb(141, 150, 163);
-        public static readonly Color Disabled = Color.FromArgb(86, 92, 102);
-        public static readonly Color Page = Color.FromArgb(14, 16, 19);
+        // Colores de la ventana. Cambian con el tema (SetDark).
+        public static bool Dark = true;
+        public static Color Frame, Bar, Field, Hover, HoverSoft, Pressed, Line, Text, TextDim, Muted, Disabled, Page, Menu;
+
+        static Ui() { SetDark(true); }
+
+        public static void SetDark(bool dark)
+        {
+            Dark = dark;
+            if (dark)
+            {
+                Frame = Color.FromArgb(17, 19, 23);
+                Bar = Color.FromArgb(30, 33, 39);
+                Field = Color.FromArgb(18, 20, 24);
+                Hover = Color.FromArgb(48, 52, 61);
+                HoverSoft = Color.FromArgb(25, 28, 33);
+                Pressed = Color.FromArgb(58, 63, 73);
+                Line = Color.FromArgb(44, 48, 56);
+                Text = Color.FromArgb(238, 240, 243);
+                TextDim = Color.FromArgb(196, 201, 208);
+                Muted = Color.FromArgb(141, 150, 163);
+                Disabled = Color.FromArgb(86, 92, 102);
+                Page = Color.FromArgb(14, 16, 19);
+                Menu = Color.FromArgb(32, 35, 41);
+            }
+            else
+            {
+                Frame = Color.FromArgb(226, 229, 234);
+                Bar = Color.FromArgb(248, 249, 251);
+                Field = Color.FromArgb(236, 238, 242);
+                Hover = Color.FromArgb(218, 222, 228);
+                HoverSoft = Color.FromArgb(237, 239, 243);
+                Pressed = Color.FromArgb(204, 209, 217);
+                Line = Color.FromArgb(210, 214, 221);
+                Text = Color.FromArgb(20, 23, 28);
+                TextDim = Color.FromArgb(58, 64, 74);
+                Muted = Color.FromArgb(98, 106, 118);
+                Disabled = Color.FromArgb(168, 173, 181);
+                Page = Color.FromArgb(245, 246, 248);
+                Menu = Color.FromArgb(252, 252, 253);
+            }
+        }
 
         public static readonly Font Body = new Font("Segoe UI", 9f);
         public static readonly Font Bold = new Font("Segoe UI Semibold", 9f);
@@ -62,9 +237,9 @@ namespace Liviano
 
         public static Color Accent(string mode)
         {
-            if (mode == "eco") return Color.FromArgb(62, 189, 114);
-            if (mode == "extremo") return Color.FromArgb(240, 100, 106);
-            return Color.FromArgb(91, 143, 245);
+            if (mode == "eco") return Dark ? Color.FromArgb(62, 189, 114) : Color.FromArgb(31, 138, 75);
+            if (mode == "extremo") return Dark ? Color.FromArgb(240, 100, 106) : Color.FromArgb(214, 54, 59);
+            return Dark ? Color.FromArgb(91, 143, 245) : Color.FromArgb(47, 111, 237);
         }
 
         public static GraphicsPath Round(RectangleF r, float rad)
@@ -145,6 +320,7 @@ namespace Liviano
     {
         public string Mode = "pro";
         public bool NoImages;
+        public string Theme = "auto";
         public List<string> Paused = new List<string>();
 
         // --perfil=CARPETA usa otra carpeta de datos (sirve para pruebas).
@@ -174,6 +350,7 @@ namespace Liviano
                         string v = line.Substring(i + 1).Trim();
                         if (k == "modo" && Modes.Valid(v)) s.Mode = v;
                         else if (k == "solo_texto") s.NoImages = v == "si";
+                        else if (k == "tema" && (v == "auto" || v == "claro" || v == "oscuro")) s.Theme = v;
                         else if (k == "pausados")
                             s.Paused = v.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
                                 .Select(h => h.Trim().ToLowerInvariant()).Where(h => h.Length > 0).Distinct().ToList();
@@ -198,6 +375,7 @@ namespace Liviano
                 {
                     "modo=" + Mode,
                     "solo_texto=" + (NoImages ? "si" : "no"),
+                    "tema=" + Theme,
                     "pausados=" + string.Join(",", Paused)
                 }, Encoding.UTF8);
             }
@@ -310,6 +488,7 @@ namespace Liviano
                 if (a.StartsWith("--perfil=")) Settings.Override = a.Substring(9);
             using (var g = CreateGraphics()) Ui.S = g.DpiX / 96f;
             settings = Settings.Load();
+            Ui.SetDark(ThemeIsDark());
             envMode = settings.Mode;
             appDir = AppDomain.CurrentDomain.BaseDirectory;
             webDir = Path.Combine(appDir, "web");
@@ -376,6 +555,9 @@ namespace Liviano
 
             Resize += delegate { UpdatePadding(); strip.Invalidate(); };
             Load += async delegate { await Start(); };
+            // En "auto" sigue al tema de Windows cuando cambia.
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += OnSystemTheme;
+            FormClosed += delegate { Microsoft.Win32.SystemEvents.UserPreferenceChanged -= OnSystemTheme; };
             UpdatePadding();
             ApplyAccent();
         }
@@ -389,6 +571,32 @@ namespace Liviano
 
         [StructLayout(LayoutKind.Sequential)]
         struct MARGINS { public int Left, Right, Top, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MONITORINFO { public int Size; public RECT Monitor, Work; public int Flags; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct APPBARDATA { public int Size; public IntPtr Wnd; public uint CallbackMessage, Edge; public RECT Rect; public IntPtr Param; }
+
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
+        [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr monitor, ref MONITORINFO info);
+        [DllImport("shell32.dll")] static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA data);
+
+        // Borde del monitor con una barra de tareas que se oculta sola
+        // (0 izquierda, 1 arriba, 2 derecha, 3 abajo), o -1 si no hay.
+        static int AutoHideEdge(RECT monitor)
+        {
+            const uint ABM_GETSTATE = 4, ABM_GETAUTOHIDEBAREX = 11, ABS_AUTOHIDE = 1;
+            var d = new APPBARDATA { Size = Marshal.SizeOf(typeof(APPBARDATA)) };
+            if (((uint)SHAppBarMessage(ABM_GETSTATE, ref d).ToInt64() & ABS_AUTOHIDE) == 0) return -1;
+            for (uint edge = 0; edge < 4; edge++)
+            {
+                var q = new APPBARDATA { Size = Marshal.SizeOf(typeof(APPBARDATA)), Edge = edge, Rect = monitor };
+                if (SHAppBarMessage(ABM_GETAUTOHIDEBAREX, ref q) != IntPtr.Zero) return (int)edge;
+            }
+            return -1;
+        }
 
         [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
         [DllImport("dwmapi.dll")] static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS m);
@@ -410,14 +618,30 @@ namespace Liviano
             const int WM_NCCALCSIZE = 0x83, WM_NCHITTEST = 0x84, WM_NCACTIVATE = 0x86;
             if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
             {
-                if (WindowState == FormWindowState.Maximized && !fullscreen)
+                if (IsZoomed(Handle) && !fullscreen)
                 {
                     // Maximizada, Windows agranda la ventana más allá del monitor:
-                    // se recorta para que nada quede afuera.
+                    // se ajusta al área de trabajo del monitor donde está.
                     var p = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
-                    int fx = GetSystemMetrics(32) + GetSystemMetrics(92);
-                    int fy = GetSystemMetrics(33) + GetSystemMetrics(92);
-                    p.r0.Left += fx; p.r0.Top += fy; p.r0.Right -= fx; p.r0.Bottom -= fy;
+                    var mi = new MONITORINFO { Size = Marshal.SizeOf(typeof(MONITORINFO)) };
+                    if (GetMonitorInfo(MonitorFromWindow(Handle, 2), ref mi))
+                    {
+                        p.r0 = mi.Work;
+                        // Con la barra de tareas oculta, una ventana que tapa todo el
+                        // monitor parece de pantalla completa y Windows no deja que la
+                        // barra asome. Se dejan 2 píxeles libres en su borde.
+                        int edge = AutoHideEdge(mi.Monitor);
+                        if (edge == 0) p.r0.Left += 2;
+                        else if (edge == 1) p.r0.Top += 2;
+                        else if (edge == 2) p.r0.Right -= 2;
+                        else if (edge == 3) p.r0.Bottom -= 2;
+                    }
+                    else
+                    {
+                        int fx = GetSystemMetrics(32) + GetSystemMetrics(92);
+                        int fy = GetSystemMetrics(33) + GetSystemMetrics(92);
+                        p.r0.Left += fx; p.r0.Top += fy; p.r0.Right -= fx; p.r0.Bottom -= fy;
+                    }
                     Marshal.StructureToPtr(p, m.LParam, false);
                 }
                 m.Result = IntPtr.Zero;
@@ -472,7 +696,7 @@ namespace Liviano
             foreach (var a in startArgs)
                 if (Regex.IsMatch(a, @"^--depurar=\d+$")) engineArgs += " --remote-debugging-port=" + a.Substring(10);
             var opts = new CoreWebView2EnvironmentOptions(engineArgs);
-            var urls = startArgs.Where(a => !a.StartsWith("--")).ToList();
+            var urls = startArgs.Where(a => !a.StartsWith("--")).Select(ArgToUrl).ToList();
             var first = CreateTab(urls.Count > 0 ? urls[0] : null, true, false);
 
             // Al reiniciar, el motor anterior puede tardar en cerrarse: se reintenta.
@@ -508,6 +732,104 @@ namespace Liviano
             NavigateTo(first, first.StartUrl);
             for (int i = 1; i < urls.Count; i++) await NewTab(urls[i], false, false);
             sweepTimer.Start();
+            Instance.Listen(list => BeginInvoke(new Action(() => OpenFromOutside(list))));
+            // Las copias de prueba (--perfil) no se anotan en Windows.
+            if (Settings.Override == null) await Task.Run(() => DefaultBrowser.Register());
+        }
+
+        // --- Tema claro / oscuro ------------------------------------------------
+        static bool WindowsUsesDark()
+        {
+            try
+            {
+                using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"))
+                {
+                    var v = k == null ? null : k.GetValue("AppsUseLightTheme");
+                    if (v is int) return (int)v == 0;
+                }
+            }
+            catch (Exception) { }
+            return true;
+        }
+
+        bool ThemeIsDark()
+        {
+            if (settings.Theme == "claro") return false;
+            if (settings.Theme == "oscuro") return true;
+            return WindowsUsesDark();
+        }
+
+        static string ThemeName(string t)
+        {
+            if (t == "claro") return "Claro";
+            if (t == "oscuro") return "Oscuro";
+            return "Automático (como Windows)";
+        }
+
+        void OnSystemTheme(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e)
+        {
+            if (settings.Theme != "auto" || e.Category != Microsoft.Win32.UserPreferenceCategory.General) return;
+            if (IsHandleCreated) BeginInvoke(new Action(ApplyTheme));
+        }
+
+        void SetTheme(string t)
+        {
+            if (t != "auto" && t != "claro" && t != "oscuro") return;
+            settings.Theme = t;
+            settings.Save();
+            ApplyTheme();
+        }
+
+        void ApplyTheme()
+        {
+            Ui.SetDark(ThemeIsDark());
+            BackColor = Ui.Frame;
+            host.BackColor = Ui.Page;
+            strip.BackColor = Ui.Frame;
+            bar.BackColor = Ui.Bar;
+            foreach (Control c in bar.Controls) c.BackColor = Ui.Bar;
+            address.Box.BackColor = Ui.Field;
+            address.Box.ForeColor = Ui.Text;
+            foreach (var t in Tabs) ApplyColorScheme(t);
+            ApplyAccent();
+            Invalidate(true);
+            Broadcast();
+        }
+
+        // Las páginas (y la nueva pestaña) ven el tema con prefers-color-scheme.
+        void ApplyColorScheme(BrowserTab tab)
+        {
+            var c = tab.Core;
+            if (c == null) return;
+            try
+            {
+                c.Profile.PreferredColorScheme = settings.Theme == "claro" ? CoreWebView2PreferredColorScheme.Light
+                    : settings.Theme == "oscuro" ? CoreWebView2PreferredColorScheme.Dark
+                    : CoreWebView2PreferredColorScheme.Auto;
+            }
+            catch (Exception) { }
+        }
+
+        // Un archivo (por ejemplo, un .html abierto desde el Explorador) se
+        // convierte en dirección file:///; lo demás queda igual.
+        static string ArgToUrl(string a)
+        {
+            try
+            {
+                if (a.Length > 2 && (a[1] == ':' || a.StartsWith(@"\\")) && File.Exists(a))
+                    return new Uri(Path.GetFullPath(a)).AbsoluteUri;
+            }
+            catch (Exception) { }
+            return a;
+        }
+
+        // Enlaces que llegan de otra app con Liviano ya abierto.
+        async void OpenFromOutside(string[] list)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = savedState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+            Activate();
+            if (list.Length == 0) { NewTabFromUser(); return; }
+            foreach (var a in list) await NewTab(ArgToUrl(a), true, false);
         }
 
         void NoRuntime()
@@ -542,7 +864,10 @@ namespace Liviano
             var tab = new BrowserTab { StartUrl = url ?? NewTabUrl };
             if (IsNewTab(tab.StartUrl)) tab.Icon = Logo;
             else tab.Title = HostOf(tab.StartUrl);
-            var v = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = Ui.Page };
+            // Fondo blanco: es el lienzo que esperan las páginas que no definen
+            // su propio fondo. Con un fondo oscuro, el texto negro por defecto
+            // quedaba ilegible (la nueva pestaña pinta su propio fondo).
+            var v = new WebView2 { Dock = DockStyle.Fill, Visible = false, DefaultBackgroundColor = Color.White };
             // Con el foco en la página, el control recibe los atajos y no se los
             // pasa a la ventana: se atienden acá.
             v.KeyDown += (s, e) => { if (HandleShortcut(e.KeyData)) { e.Handled = true; e.SuppressKeyPress = true; } };
@@ -566,6 +891,7 @@ namespace Liviano
             c.Settings.IsPasswordAutosaveEnabled = true;
             c.SetVirtualHostNameToFolderMapping(NewTabHost, webDir, CoreWebView2HostResourceAccessKind.DenyCors);
             ApplyTracking(c);
+            ApplyColorScheme(tab);
 
             c.DocumentTitleChanged += delegate { UpdateTitle(tab); };
             c.SourceChanged += delegate { if (tab == Current) { UpdateAddress(); UpdateNav(); } };
@@ -1061,6 +1387,7 @@ namespace Liviano
                 case "sleep": var ignored = Sweep(true); break;
                 case "go": if (msg.TryGetValue("text", out value)) Go(tab, value as string); break;
                 case "restart": Restart(); break;
+                case "theme": if (msg.TryGetValue("theme", out value)) SetTheme(value as string); break;
             }
         }
 
@@ -1072,7 +1399,8 @@ namespace Liviano
                 { "mode", settings.Mode },
                 { "noImages", settings.NoImages },
                 { "suspended", SuspendedCount },
-                { "restart", RestartPending }
+                { "restart", RestartPending },
+                { "theme", settings.Theme }
             };
             try { tab.Core.PostWebMessageAsJson(json.Serialize(state)); } catch (Exception) { }
         }
@@ -1249,6 +1577,19 @@ namespace Liviano
             m.Items.Add(Item("Imprimir…", () => { var c = CurrentCore(); if (c != null) c.ShowPrintUI(); }, "Ctrl+P"));
             m.Items.Add(Item("Pantalla completa", () => SetFullscreen(!fullscreen), "F11"));
             m.Items.Add(new ToolStripSeparator());
+            var theme = new ToolStripMenuItem("Tema");
+            foreach (var t in new[] { "auto", "claro", "oscuro" })
+            {
+                string tt = t;
+                var it = Item(ThemeName(tt), () => SetTheme(tt));
+                it.Checked = settings.Theme == tt;
+                theme.DropDownItems.Add(it);
+            }
+            theme.DropDown.Renderer = m.Renderer;
+            ((ToolStripDropDownMenu)theme.DropDown).ShowImageMargin = false;
+            ((ToolStripDropDownMenu)theme.DropDown).ShowCheckMargin = true;
+            m.Items.Add(theme);
+            m.Items.Add(Item("Usar como navegador predeterminado…", DefaultBrowser.OpenSettings));
             m.Items.Add(Item("Herramientas de desarrollo", () => { var c = CurrentCore(); if (c != null) c.OpenDevToolsWindow(); }, "F12"));
             m.Items.Add(Item("Acerca de Liviano", () => { var ignored = NewTab(RepoUrl, true, false); }));
             m.Items.Add(new ToolStripSeparator());
@@ -1558,7 +1899,7 @@ namespace Liviano
             g.Clear(BackColor);
             if (Enabled && hover)
             {
-                using (var b = new SolidBrush(down ? Color.FromArgb(58, 63, 73) : Ui.Hover))
+                using (var b = new SolidBrush(down ? Ui.Pressed : Ui.Hover))
                     g.FillEllipse(b, 1, 1, Width - 3, Height - 3);
             }
             Ui.Center(g, Glyph, Ui.Glyph, ClientRectangle, Enabled ? Ui.Text : Ui.Disabled);
@@ -1686,18 +2027,18 @@ namespace Liviano
     // --- Menús oscuros --------------------------------------------------------------
     class DarkColors : ProfessionalColorTable
     {
-        public override Color ToolStripDropDownBackground { get { return Color.FromArgb(32, 35, 41); } }
+        public override Color ToolStripDropDownBackground { get { return Ui.Menu; } }
         public override Color MenuBorder { get { return Ui.Line; } }
         public override Color MenuItemBorder { get { return Color.Transparent; } }
         public override Color MenuItemSelected { get { return Ui.Hover; } }
         public override Color MenuItemSelectedGradientBegin { get { return Ui.Hover; } }
         public override Color MenuItemSelectedGradientEnd { get { return Ui.Hover; } }
-        public override Color ImageMarginGradientBegin { get { return Color.FromArgb(32, 35, 41); } }
-        public override Color ImageMarginGradientMiddle { get { return Color.FromArgb(32, 35, 41); } }
-        public override Color ImageMarginGradientEnd { get { return Color.FromArgb(32, 35, 41); } }
+        public override Color ImageMarginGradientBegin { get { return Ui.Menu; } }
+        public override Color ImageMarginGradientMiddle { get { return Ui.Menu; } }
+        public override Color ImageMarginGradientEnd { get { return Ui.Menu; } }
         public override Color SeparatorDark { get { return Ui.Line; } }
-        public override Color SeparatorLight { get { return Color.FromArgb(32, 35, 41); } }
-        public override Color CheckBackground { get { return Color.FromArgb(32, 35, 41); } }
+        public override Color SeparatorLight { get { return Ui.Menu; } }
+        public override Color CheckBackground { get { return Ui.Menu; } }
         public override Color CheckSelectedBackground { get { return Ui.Hover; } }
         public override Color CheckPressedBackground { get { return Ui.Hover; } }
     }

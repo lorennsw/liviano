@@ -248,3 +248,169 @@ button:focus-visible {
 .link[hidden] {
   display: none;
 }
+/* --- Accesos rápidos ---------------------------------------------------------- */
+.shortcuts {
+  margin-top: 28px;
+}
+#tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, 96px);
+  justify-content: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#tiles li {
+  position: relative;
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 14px 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.tile:hover {
+  border-color: var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.tile .ico {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--accent);
+  font-size: 18px;
+  font-weight: 700;
+}
+.tile .ico img {
+  width: 24px;
+  height: 24px;
+}
+.tile .name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tile.add {
+  color: var(--muted);
+}
+.tile.add .ico {
+  border-style: dashed;
+  background: none;
+  color: var(--muted);
+  font-size: 24px;
+  font-weight: 400;
+}
+.tile.add:hover,
+.tile.add:hover .ico {
+  color: var(--accent);
+}
+.tile-actions {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: none;
+  gap: 2px;
+}
+#tiles li:hover .tile-actions,
+#tiles li:focus-within .tile-actions {
+  display: flex;
+}
+.tile-actions button {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tile-actions button:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* --- Ventana para agregar o editar ------------------------------------------- */
+dialog {
+  width: min(360px, 100% - 32px);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  color: var(--text);
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+dialog h2 {
+  margin: 0 0 14px;
+  font-size: 17px;
+}
+dialog label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-bottom: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+dialog input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  outline: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+dialog input:focus {
+  border-color: var(--accent);
+}
+.error {
+  margin: -4px 0 10px;
+  color: #d6363b;
+  font-size: 12.5px;
+}
+.error[hidden] {
+  display: none;
+}
+.dlg-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.chip.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.chip.primary:hover {
+  background: var(--accent);
+  color: var(--on-accent);
+  filter: brightness(1.08);
+}
